@@ -1,0 +1,68 @@
+main.py
+import streamlit as st
+import pandas as pd
+import re
+import io
+
+st.set_page_config(page_title="Extractor de PO", layout="wide")
+
+st.title("📦 Extractor Stillman & Sierra")
+st.write("Sube el archivo Excel para separar los datos automáticamente.")
+
+uploaded_file = st.file_uploader("Subir archivo Excel (.xlsx)", type="xlsx")
+
+def procesar_datos(file):
+    df = pd.read_excel(file)
+    # Buscamos en la segunda columna (índice 1) que es donde suele estar la descripción
+    data_col = df.iloc[:, 1].fillna('').astype(str).tolist()
+
+    results = []
+    current_entry = {}
+    label_box_next = False
+
+    for line in data_col:
+        sublines = line.split('\n')
+        for subline in sublines:
+            text = subline.strip()
+            if not text: continue
+            
+            # Detectar Marca
+            brand_match = re.search(r'^(Stillman|Sierra)', text, re.I)
+            if brand_match:
+                current_entry = {'Nombre': brand_match.group(1)}
+                label_box_next = False
+            
+            # Detectar Part# (captura números simples y complejos como 83+24)
+            part_match = re.search(r'Manufacture Part\s*#?\s*(.*?)(?=\s*Color:|$)', text, re.I)
+            if part_match:
+                current_entry['Part#'] = part_match.group(1).strip()
+                
+            # Detectar Color
+            color_match = re.search(r'Color:\s*(.+)', text, re.I)
+            if color_match:
+                current_entry['Color'] = color_match.group(1).strip()
+                
+            # Detectar etiqueta
+            if 'please label box' in text.lower():
+                label_box_next = True
+                continue
+                
+            if label_box_next:
+                if not text.startswith('*ALL ORDERS'):
+                    current_entry['Etiqueta de Caja (Código)'] = text.replace('"', '')
+                    if 'Nombre' in current_entry:
+                        results.append(current_entry.copy())
+                label_box_next = False
+    
+    return pd.DataFrame(results)
+
+if uploaded_file:
+    df_final = procesar_datos(uploaded_file)
+    if not df_final.empty:
+        st.dataframe(df_final, use_container_width=True)
+        
+        # Preparar descarga
+        towrite = io.BytesIO()
+        df_final.to_excel(towrite, index=False, engine='xlsxwriter')
+        towrite.seek(0)
+        st.download_button(label="📥 Descargar Excel Limpio", data=towrite, file_name="po_extraida.xlsx")
